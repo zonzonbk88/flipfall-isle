@@ -1,0 +1,6 @@
+[
+  { "name": "1-title.jpg", "query": "?shot=start&seed=7" },
+  { "name": "2-flip-warning.jpg", "query": "?shot=play&seed=7" },
+  { "name": "3-sky-underside.jpg", "query": "?shot=play&seed=7&pose=sky" },
+  { "name": "4-victory.jpg", "query": "?shot=end&seed=7" }
+]

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flipfall Isle — a gravity-turning block sandbox</title>
+<meta name="theme-color" content="#071a2c">
+<link rel="icon" href="data:,">
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #050b16;
+    color: #eafff8;
+    font-family: "Avenir Next", "Segoe UI", "Trebuchet MS", system-ui, sans-serif;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background:
+      radial-gradient(circle at 50% 18%, rgba(86, 52, 130, 0.45), transparent 60%),
+      radial-gradient(circle at 50% 95%, rgba(28, 120, 110, 0.3), transparent 55%),
+      #050b16;
+  }
+  #game {
+    width: min(100vw, 177.78vh);
+    height: min(56.25vw, 100vh);
+    display: block;
+    background: #071a2c;
+    box-shadow: 0 0 0 1px rgba(150, 240, 220, 0.12), 0 24px 80px rgba(0, 0, 0, 0.55);
+    cursor: crosshair;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720" aria-label="Flipfall Isle: mine and build across two floating block islands while gravity flips every 25 seconds; gather eight star-gems and wake the shrine"></canvas>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
