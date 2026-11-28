@@ -33,6 +33,7 @@ function insideButton(x, y) {
 
 function unlockAudio() {
   game.audio.unlock();
+  game.music.onUnlock();
 }
 window.addEventListener('pointerdown', unlockAudio, { once: true });
 window.addEventListener('keydown', unlockAudio, { once: true });
@@ -66,7 +67,7 @@ function runGame() {
 
     const restart = input.consume('KeyR');
     // M mutes the music alone on any screen; the sound effects keep playing.
-    if (input.consume('KeyM')) game.audio.toggleMusic();
+    if (input.consume('KeyM')) game.music.toggle();
     const run = game.run;
 
     // Title, win and loss screens: settle their small effects and wait for a start.
@@ -143,7 +144,13 @@ function runGame() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) input.clearClicks();
+  if (document.hidden) {
+    input.clearClicks();
+    // A hidden tab should not keep a scheduler running; a visible one picks the loop back up.
+    game.music.stop();
+  } else if (game.run.mode === MODE.PLAY) {
+    game.music.start();
+  }
 });
 
 if (shot !== null) runShot(shot);

@@ -22,6 +22,7 @@ import {
   WOOD,
 } from './config.js';
 import { createRandom } from './random.js';
+import { createAmbient } from './ambient.js';
 import { tileHash } from './world.js';
 
 const FONT = '"Avenir Next", "Segoe UI", "Trebuchet MS", system-ui, sans-serif';
@@ -127,6 +128,8 @@ export function createRenderer(canvas) {
   const decor = makeDecor();
   const textures = new Map();
   const button = { x: VIEW.width / 2 - 132, y: 524, w: 264, h: 60 };
+  let ambient = null;
+  let ambientWorld = null;
 
   function tileTexture(id, variant, face) {
     const key = `${id}:${variant}:${face}`;
@@ -438,6 +441,7 @@ export function createRenderer(canvas) {
 
     drawMining(game);
     drawParticles(game);
+    game.fx.draw(ctx, game);
     drawPlayer(game);
     ctx.restore();
   }
@@ -968,9 +972,9 @@ export function createRenderer(canvas) {
     ctx.fillStyle = 'rgba(210, 240, 240, 0.62)';
     ctx.font = `500 13px ${FONT}`;
     ctx.fillText('A / D  move     W  jump     HOLD CLICK  mine     1 - 6  build     R  restart', VIEW.width / 2, 540);
-    ctx.fillStyle = game.audio.isMusicMuted() ? 'rgba(190, 220, 220, 0.32)' : 'rgba(190, 220, 220, 0.6)';
+    ctx.fillStyle = game.music.isMuted() ? 'rgba(190, 220, 220, 0.32)' : 'rgba(190, 220, 220, 0.6)';
     ctx.font = `500 12px ${FONT}`;
-    ctx.fillText(game.audio.isMusicMuted() ? 'M: music off' : 'M: music', VIEW.width / 2, 560);
+    ctx.fillText(game.music.isMuted() ? 'M: music off' : 'M: music', VIEW.width / 2, 560);
     ctx.fillStyle = 'rgba(255, 214, 140, 0.7)';
     ctx.font = `600 12px ${FONT}`;
     ctx.letterSpacing = '3px';
@@ -1077,9 +1081,16 @@ export function createRenderer(canvas) {
 
   function draw(game) {
     ctx.save();
+    if (ambientWorld !== game.world) {
+      ambientWorld = game.world;
+      ambient = createAmbient(game.seed, game.world);
+    }
+    ambient.update(game);
     sky(game);
+    ambient.back(ctx, game);
     drawMotes(game, false);
     drawWorld(game);
+    ambient.front(ctx, game);
     drawMotes(game, true);
     warningOverlay(game);
     flipFlash(game);

@@ -148,6 +148,7 @@ export function stageShot(game, name, pose = '') {
     game.player.y = world.shrine.feetY - 1.72;
     game.run.clock = 5.2;
     sprinkle(game, world.shrine.x + 0.5, world.shrine.feetY - 2, 30, ['#ffe08a', '#9dffe4', '#fff6d0'], false);
+    game.fx.confetti(world.shrine.x + 0.5, world.shrine.feetY - 2, game.gravity, 90);
     focus(game, world.shrine.x + 2);
     return;
   }

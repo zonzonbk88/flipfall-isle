@@ -21,6 +21,8 @@ import {
 import { createRandom } from './random.js';
 import { createPlayer, playerCenter, respawnPlayer, updatePlayer } from './player.js';
 import { createAudio } from './audio.js';
+import { createMusic } from './music.js';
+import { createParticles } from './particles.js';
 import { createWorld } from './world.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -32,6 +34,7 @@ export function scoreOf(run) {
 
 export function createGame(seed) {
   const game = { seed, audio: createAudio() };
+  game.music = createMusic(game.audio);
   resetGame(game, seed);
   return game;
 }
@@ -74,6 +77,7 @@ export function resetGame(game, seed = game.seed) {
   game.inventory = { 1: 5, 2: 8, 3: 6, 4: 4, 5: 4, 6: 2 };
   game.slot = 0;
   game.particles = [];
+  game.fx = createParticles(seed);
   game.mining = { x: -1, y: -1, progress: 0, active: false, id: 0 };
   game.mouse = { x: VIEW.width / 2, y: VIEW.height / 2 };
   game.hover = null;
@@ -90,9 +94,9 @@ export function startRun(game) {
   game.run.message = 'Ride the flip. Gather all eight.';
   game.run.messageT = 4.5;
   // Play starts the loop on the ground mood, and a fresh run brings it back up if it was ducked.
-  game.audio.startMusic();
-  game.audio.setMusicMood(false);
-  game.audio.softenMusic(false);
+  game.music.start();
+  game.music.setMood(false);
+  game.music.setSoft(false);
 }
 
 /** The tile under a screen point, or null outside the world. */
@@ -144,10 +148,13 @@ export function breakBlock(game, x, y) {
     grav: 1,
   });
   game.audio.breakBlock();
+  game.fx.miningChips(x + 0.5, y + 0.5, pal);
+  game.fx.crackDust(x + 0.5, y + 0.5, pal);
   game.run.messageT = 0;
   if (id === GEM) {
     game.run.gems += 1;
     game.audio.gem(game.run.gems - 1);
+    game.fx.gemSparkle(x + 0.5, y + 0.5);
     game.winFlash = Math.max(game.winFlash, 0.35);
     spawnParticles(game, x + 0.5, y + 0.5, 26, {
       colors: ['#ffe08a', '#ffc24d', '#fff6d0'],
@@ -225,7 +232,9 @@ function doFlip(game) {
   game.camera.shake = 1;
   game.flipFlash = 1;
   game.audio.flip(game.gravity);
-  game.audio.setMusicMood(game.gravity < 0);
+  game.music.setMood(game.gravity < 0);
+  const rider = playerCenter(game.player);
+  game.fx.flipWave(rider.x, rider.y);
   game.run.message = game.gravity < 0 ? 'THE WORLD TURNS OVER — fall up to the violet isle' : 'GRAVITY FALLS BACK DOWN';
   game.run.messageT = 3;
   for (let i = 0; i < 40; i += 1) {
@@ -252,7 +261,7 @@ function hurt(game) {
   if (game.run.hearts <= 0) {
     game.run.mode = MODE.LOST;
     game.run.finalScore = scoreOf(game.run);
-    game.audio.softenMusic(true);
+    game.music.setSoft(true);
     game.audio.lose();
     return;
   }
@@ -294,6 +303,7 @@ export function stepGame(game, dt, controls) {
     p.y += p.vy * dt;
   }
   game.particles = game.particles.filter((p) => p.life > 0);
+  game.fx.update(dt, game.gravity);
 
   if (run.mode !== MODE.PLAY) {
     updateCamera(game, dt, false);
@@ -314,7 +324,13 @@ export function stepGame(game, dt, controls) {
   game.skyMix += ((game.gravity < 0 ? 1 : 0) - game.skyMix) * Math.min(1, dt * 1.7);
 
   game.player.gravity = game.gravity;
+  const fallSpeed = Math.abs(game.player.vy);
+  const wasGrounded = game.player.grounded;
   updatePlayer(game.player, game.world, { move: controls.move, jump: controls.jump }, dt);
+  if (!wasGrounded && game.player.grounded && fallSpeed > 7) {
+    const feet = game.gravity > 0 ? game.player.y + game.player.h : game.player.y;
+    game.fx.landingDust(game.player.x + game.player.w / 2, feet);
+  }
   if (controls.jump) game.audio.jump();
   game.world.updateSand(dt, game.gravity);
 
@@ -389,8 +405,9 @@ export function stepGame(game, dt, controls) {
     run.mode = MODE.WON;
     run.timeBonus = Math.max(0, 900 - Math.floor(run.elapsed) * 2);
     run.finalScore = scoreOf(run) + run.timeBonus;
-    game.audio.softenMusic(true);
+    game.music.setSoft(true);
     game.audio.win();
+    game.fx.confetti(shrine.x + 0.5, shrine.feetY - 1.5, game.gravity);
     game.winFlash = 1;
   }
 
