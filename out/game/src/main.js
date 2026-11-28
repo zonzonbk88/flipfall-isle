@@ -65,6 +65,8 @@ function runGame() {
     last = now;
 
     const restart = input.consume('KeyR');
+    // M mutes the music alone on any screen; the sound effects keep playing.
+    if (input.consume('KeyM')) game.audio.toggleMusic();
     const run = game.run;
 
     // Title, win and loss screens: settle their small effects and wait for a start.

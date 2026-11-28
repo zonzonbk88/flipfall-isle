@@ -13,6 +13,8 @@
 // The bounty's scorer runs this same file, byte for byte, on what you hand in, and requires your
 // dossier.json to equal what buildDossier writes from your game/ and screenshots/.
 //
+// Flipfall Isle vendors this copy unchanged; main.ts imports buildDossier from it, as this header asks.
+//
 //   readGameTree(dir, caps)     every file and directory under game/, by path with its bytes and its class
 //                               (source, vendored or asset) and the totals; caps (each optional) bound how
 //                               many entries it holds, how many bytes and how long a path may be

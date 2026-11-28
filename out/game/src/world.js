@@ -2,6 +2,8 @@
 // map and the violet sky island hanging upside-down at the top, with open sky and void between them.
 // Generation plants the five buried ground gems, the three sky gems, crystal veins, sand pockets, a
 // pale-wood shrine and its beacon. Sand is the only loose block: it falls toward the live gravity.
+// The world is plain data once built — the renderer and the music's two moods only read it, and only
+// the sand ever moves on its own.
 
 import {
   AIR,

@@ -3,7 +3,9 @@
 // below, a violet sky island hanging upside-down above — and every 25 seconds gravity reverses, so
 // the player and any loose sand fall up or down between them. Mine the blocks, build with the six-slot
 // hotbar, collect eight star-gems (five buried, three in the underside of the sky isle) and stand at
-// the beacon shrine to win. The game is plain static files in game/ (index.html and its ES modules,
+// the beacon shrine to win. Sound effects and a two-mood chiptune score are synthesized in WebAudio,
+// so the game ships no audio files: a warm ground loop that crossfades to a lighter, sparser sky loop
+// at every flip, with M muting the music alone. The game is plain static files in game/ (index.html and its ES modules,
 // no library, no network request) and this program hands it in: it copies game/ and screenshots/ to
 // /output and writes /output/dossier.json, the summary the judge reads, with the vendored make.fun
 // library.

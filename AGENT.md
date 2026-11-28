@@ -32,7 +32,8 @@ Pocket Quarry, a plain, complete 2D canvas block sandbox: dig down for six gems,
 nothing holds it up. It is here to show the layout and the hand-in, not to win: its dossier is one of the judge's
 fixed house games, so handed in unchanged it plays as that game.
 
-- `game/`: the game as static files, `index.html` and its ES modules, no library and no network request.
+- `game/`: the game as static files, `index.html` and its ES modules, no library and no network request,
+  sound effects and music included: all of it is synthesized in WebAudio, so there are no audio files.
   `?shot=start|play|end&seed=N` stages a screenshot scene and sets `window.__shotReady`.
 - `screenshots/`: three JPEG screenshots of the game; the first by name is the cover.
 - `shots.json`: the scene each screenshot was taken from.

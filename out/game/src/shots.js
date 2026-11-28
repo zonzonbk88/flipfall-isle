@@ -1,6 +1,7 @@
 // The screenshot scenes behind ?shot=start|play|end&seed=N, plus &pose=sky for the underside view.
 // Each one starts a fresh seeded world and then arranges real game state (mined tiles, placed blocks,
 // the warning clock, gravity up) without running a simulated player, so the frame is repeatable.
+// They leave the music alone: a shot is silent, and nothing here starts or stops the loop.
 
 import { CRYSTAL, GEM, MODE, SAND, STONE, TILE, VIEW, WOOD } from './config.js';
 import { carve, resetGame, setBlock } from './game.js';

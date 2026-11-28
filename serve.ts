@@ -2,6 +2,8 @@
 // locally without a build step: `node serve.ts` serves game/ on http://localhost:8080.
 // It sends the MIME types a browser game needs, refuses any path outside game/, and otherwise
 // does nothing clever: this is a development convenience, not a web server for the internet.
+// Flipfall Isle ships no audio files at all — its sound and music are synthesized in WebAudio — so
+// the audio MIME types below are only for a future entry that does hand one in.
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';

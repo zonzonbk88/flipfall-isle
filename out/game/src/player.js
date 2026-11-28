@@ -1,6 +1,7 @@
 // The player's body and the one physics that works under both gravities: an axis-separated tile
 // collision box, a jump that always fires away from the live gravity, and a grounded probe that
 // knows whether "ground" is the topside of the ground island or the underside of the sky island.
+// The body is self-contained: it touches no audio, camera or screen state, only the world's solids.
 
 import { PLAYER } from './config.js';
 

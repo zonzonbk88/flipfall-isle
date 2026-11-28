@@ -34,6 +34,13 @@ export const PLAYER = {
 /** Sand falls one tile every this many seconds, toward the current gravity. */
 export const SAND_STEP = 0.085;
 
+/**
+ * The background music, synthesized in audio.js: one eighth-note step every 0.3 s at 100 bpm, notes
+ * scheduled a fifth of a second ahead, its own gain well under the effects, and the ducked level the
+ * win and loss screens keep it at so their jingles still carry.
+ */
+export const MUSIC = { step: 0.3, lookahead: 0.22, gain: 0.065, softGain: 0.026 };
+
 /** Window modes. */
 export const MODE = {
   TITLE: 'title',

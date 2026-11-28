@@ -1,6 +1,7 @@
 // Keyboard and mouse, gathered in one place for the fixed-step loop: a movement axis, an edge-
 // triggered jump, hotbar keys 1-6 and the wheel, one click queue for placing (and for the title and
-// restart buttons), and the pointer held down to mine.
+// restart buttons), and the pointer held down to mine. R and M need no state here: the loop reads
+// them with consume() on the frame they arrive.
 
 import { VIEW } from './config.js';
 

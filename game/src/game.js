@@ -89,6 +89,10 @@ export function startRun(game) {
   game.run.mode = MODE.PLAY;
   game.run.message = 'Ride the flip. Gather all eight.';
   game.run.messageT = 4.5;
+  // Play starts the loop on the ground mood, and a fresh run brings it back up if it was ducked.
+  game.audio.startMusic();
+  game.audio.setMusicMood(false);
+  game.audio.softenMusic(false);
 }
 
 /** The tile under a screen point, or null outside the world. */
@@ -221,6 +225,7 @@ function doFlip(game) {
   game.camera.shake = 1;
   game.flipFlash = 1;
   game.audio.flip(game.gravity);
+  game.audio.setMusicMood(game.gravity < 0);
   game.run.message = game.gravity < 0 ? 'THE WORLD TURNS OVER — fall up to the violet isle' : 'GRAVITY FALLS BACK DOWN';
   game.run.messageT = 3;
   for (let i = 0; i < 40; i += 1) {
@@ -247,6 +252,7 @@ function hurt(game) {
   if (game.run.hearts <= 0) {
     game.run.mode = MODE.LOST;
     game.run.finalScore = scoreOf(game.run);
+    game.audio.softenMusic(true);
     game.audio.lose();
     return;
   }
@@ -383,6 +389,7 @@ export function stepGame(game, dt, controls) {
     run.mode = MODE.WON;
     run.timeBonus = Math.max(0, 900 - Math.floor(run.elapsed) * 2);
     run.finalScore = scoreOf(run) + run.timeBonus;
+    game.audio.softenMusic(true);
     game.audio.win();
     game.winFlash = 1;
   }

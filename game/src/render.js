@@ -968,6 +968,9 @@ export function createRenderer(canvas) {
     ctx.fillStyle = 'rgba(210, 240, 240, 0.62)';
     ctx.font = `500 13px ${FONT}`;
     ctx.fillText('A / D  move     W  jump     HOLD CLICK  mine     1 - 6  build     R  restart', VIEW.width / 2, 540);
+    ctx.fillStyle = game.audio.isMusicMuted() ? 'rgba(190, 220, 220, 0.32)' : 'rgba(190, 220, 220, 0.6)';
+    ctx.font = `500 12px ${FONT}`;
+    ctx.fillText(game.audio.isMusicMuted() ? 'M: music off' : 'M: music', VIEW.width / 2, 560);
     ctx.fillStyle = 'rgba(255, 214, 140, 0.7)';
     ctx.font = `600 12px ${FONT}`;
     ctx.letterSpacing = '3px';

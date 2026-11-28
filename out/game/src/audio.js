@@ -1,12 +1,101 @@
 // All of Flipfall Isle's sound is synthesized here with WebAudio: no files, no network. The context
 // is created on the first click or key (browsers require a gesture), then mined blocks thock, gems
 // chime an arpeggio, placements click, the flip whooshes and the warning tone rises for three seconds.
+//
+// The music is built the same way: a small chiptune loop of a bass pulse, a quiet arpeggio and a soft
+// lead, in two moods — a warm C-major promenade while gravity pulls down, a lighter and sparser air
+// while the world hangs upside-down. Each mood has its own bus, so a flip crossfades between them, and
+// the whole thing sits on its own gain well under the effects. M mutes the music alone.
+
+import { MUSIC } from './config.js';
+
+const STEPS_PER_BAR = 16;
+const BARS = 4;
+const LOOP_STEPS = STEPS_PER_BAR * BARS;
+
+/** MIDI note number to Hz. */
+const toHz = (midi) => 440 * 2 ** ((midi - 69) / 12);
+
+/** The two loops: one chord per bar (root, third), a bass pulse, an arpeggio and a sparse melody. */
+const MOODS = {
+  ground: {
+    chords: [
+      [48, 4], // C
+      [45, 3], // Am
+      [41, 4], // F
+      [43, 4], // G
+    ],
+    bassSteps: [0, 8],
+    bassLength: 1.25,
+    bassVolume: 0.4,
+    octaveVolume: 0.12,
+    arpSteps: [0, 2, 4, 6, 8, 10, 12, 14],
+    arpOctave: 12,
+    arpLength: 0.55,
+    arpVolume: 0.07,
+    leadVolume: 0.14,
+    lead: [
+      [2, 76, 1.0],
+      [6, 79, 0.7],
+      [10, 81, 1.3],
+      [18, 79, 0.7],
+      [22, 76, 0.9],
+      [26, 74, 1.2],
+      [34, 72, 0.8],
+      [38, 74, 0.7],
+      [42, 76, 1.3],
+      [50, 74, 0.8],
+      [54, 71, 0.7],
+      [58, 67, 1.8],
+    ],
+  },
+  sky: {
+    chords: [
+      [52, 3], // Em
+      [48, 4], // C
+      [55, 4], // G
+      [50, 4], // D
+    ],
+    bassSteps: [0],
+    bassLength: 2.2,
+    bassVolume: 0.24,
+    octaveVolume: 0,
+    arpSteps: [0, 4, 8, 12],
+    arpOctave: 24,
+    arpLength: 0.9,
+    arpVolume: 0.05,
+    leadVolume: 0.085,
+    lead: [
+      [4, 88, 1.6],
+      [12, 83, 1.0],
+      [18, 84, 1.4],
+      [26, 79, 1.0],
+      [36, 86, 1.4],
+      [44, 83, 1.2],
+      [52, 81, 1.2],
+      [56, 86, 1.4],
+    ],
+  },
+};
 
 export function createAudio() {
   let ctx = null;
   let master = null;
   let noise = null;
   let enabled = true;
+
+  // The music's own chain: two mood buses into one music gain, well under the effects.
+  let musicGain = null;
+  let groundBus = null;
+  let skyBus = null;
+  let musicTimer = null;
+  let musicPlaying = false;
+  let musicWanted = false;
+  let musicMuted = false;
+  let musicSoft = false;
+  let musicMood = 'ground';
+  let musicStep = 0;
+  let musicNext = 0;
 
   function unlock() {
     if (ctx !== null) {
@@ -28,6 +117,16 @@ export function createAudio() {
       last = (last + 0.02 * white) / 1.02;
       data[i] = last * 3.5;
     }
+    musicGain = ctx.createGain();
+    musicGain.gain.value = 0.0001;
+    musicGain.connect(master);
+    groundBus = ctx.createGain();
+    skyBus = ctx.createGain();
+    groundBus.gain.value = 1;
+    skyBus.gain.value = 0.0001;
+    groundBus.connect(musicGain);
+    skyBus.connect(musicGain);
+    if (musicWanted) startMusic();
   }
 
   function tone(freq, when, length, type = 'sine', volume = 0.3, slideTo = null) {
@@ -65,6 +164,134 @@ export function createAudio() {
     src.stop(t + length + 0.03);
   }
 
+  // ------------------------------------------------------------------ music
+
+  function rampTo(param, value, seconds) {
+    const now = ctx.currentTime;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(param.value, now);
+    param.linearRampToValueAtTime(value, now + seconds);
+  }
+
+  /** Where the music gain rests: ducked on the win and loss screens, full otherwise. */
+  function restLevel() {
+    return musicSoft ? MUSIC.softGain : MUSIC.gain;
+  }
+
+  function applyMood(seconds) {
+    if (groundBus === null) return;
+    rampTo(groundBus.gain, musicMood === 'ground' ? 1 : 0.0001, seconds);
+    rampTo(skyBus.gain, musicMood === 'sky' ? 1 : 0.0001, seconds);
+  }
+
+  function musicNote(freq, when, length, type, volume, bus) {
+    if (ctx === null || !enabled) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, when);
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.linearRampToValueAtTime(volume, when + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + length);
+    osc.connect(gain).connect(bus);
+    osc.start(when);
+    osc.stop(when + length + 0.05);
+  }
+
+  /** Both loops share one 16-step clock, so a crossfade swaps phrases without a seam. */
+  function playStep(step, when) {
+    const bar = Math.floor(step / STEPS_PER_BAR) % BARS;
+    const inBar = step % STEPS_PER_BAR;
+    for (const name of ['ground', 'sky']) {
+      const mood = MOODS[name];
+      const bus = name === 'ground' ? groundBus : skyBus;
+      const [root, third] = mood.chords[bar];
+      if (mood.bassSteps.includes(inBar)) {
+        musicNote(toHz(root), when, mood.bassLength, 'triangle', mood.bassVolume, bus);
+        if (mood.octaveVolume > 0) {
+          musicNote(toHz(root + 12), when, mood.bassLength * 0.6, 'sine', mood.octaveVolume, bus);
+        }
+      }
+      const arp = mood.arpSteps.indexOf(inBar);
+      if (arp >= 0) {
+        const tones = [0, third, 7, 12];
+        musicNote(toHz(root + mood.arpOctave + tones[arp % 4]), when, mood.arpLength, 'sine', mood.arpVolume, bus);
+      }
+      for (const [at, note, length] of mood.lead) {
+        if (at === step) musicNote(toHz(note), when, length, 'sine', mood.leadVolume, bus);
+      }
+    }
+  }
+
+  /** Keep a fifth of a second of music scheduled; the timer wakes about a dozen times a second. */
+  function pump() {
+    if (ctx === null || !musicPlaying) return;
+    if (musicNext < ctx.currentTime - 0.5) musicNext = ctx.currentTime + 0.05;
+    const horizon = ctx.currentTime + MUSIC.lookahead;
+    let guard = 0;
+    while (musicNext < horizon && guard < 8) {
+      playStep(musicStep, musicNext);
+      musicNext += MUSIC.step;
+      musicStep = (musicStep + 1) % LOOP_STEPS;
+      guard += 1;
+    }
+  }
+
+  function haltScheduler() {
+    musicPlaying = false;
+    if (musicTimer !== null) clearInterval(musicTimer);
+    musicTimer = null;
+  }
+
+  function startMusic() {
+    musicWanted = true;
+    if (ctx === null || musicMuted) return;
+    if (musicPlaying) {
+      rampTo(musicGain.gain, restLevel(), 1);
+      return;
+    }
+    musicPlaying = true;
+    musicStep = 0;
+    musicNext = ctx.currentTime + 0.08;
+    applyMood(0.01);
+    rampTo(musicGain.gain, restLevel(), 1.4);
+    pump();
+    musicTimer = setInterval(pump, 80);
+  }
+
+  function stopMusic() {
+    musicWanted = false;
+    if (ctx === null || !musicPlaying) return;
+    haltScheduler();
+    rampTo(musicGain.gain, 0.0001, 0.6);
+  }
+
+  function setMusicMood(sky) {
+    const mood = sky ? 'sky' : 'ground';
+    if (mood === musicMood) return;
+    musicMood = mood;
+    if (ctx === null) return;
+    applyMood(1.2);
+  }
+
+  function softenMusic(on) {
+    musicSoft = !!on;
+    if (ctx === null || !musicPlaying) return;
+    rampTo(musicGain.gain, restLevel(), 0.8);
+  }
+
+  function toggleMusic() {
+    musicMuted = !musicMuted;
+    if (ctx === null || !musicWanted) return !musicMuted;
+    if (musicMuted) {
+      haltScheduler();
+      rampTo(musicGain.gain, 0.0001, 0.3);
+    } else {
+      startMusic();
+    }
+    return !musicMuted;
+  }
+
   return {
     unlock,
     setEnabled(value) {
@@ -72,6 +299,19 @@ export function createAudio() {
     },
     isEnabled() {
       return enabled;
+    },
+    /** Start (or resume) the loop after the audio gesture; safe to call on every run. */
+    startMusic,
+    /** Fade the loop out and stop scheduling it. */
+    stopMusic,
+    /** Swap loops: the sky mood is the higher, sparser one; a flip crossfades over about a second. */
+    setMusicMood,
+    /** Duck the loop under the win and loss jingles, or bring it back. */
+    softenMusic,
+    /** M: mute or unmute the music alone, leaving the sound effects as they are. */
+    toggleMusic,
+    isMusicMuted() {
+      return musicMuted;
     },
     /** A soft, pitched thock: the harder the block, the lower and shorter the knock. */
     mine(hardness) {
