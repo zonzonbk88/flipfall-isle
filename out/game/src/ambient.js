@@ -13,6 +13,12 @@
 // birds) lives in pixels. Gravity is a signed scalar here as everywhere else in the game: leaves
 // fall toward it, motes and smoke rise against it, and the grass leans away from the wind, not from
 // the flip.
+//
+// Two neighbours feed this layer. weather.js publishes a gust, a wetness and a snowfall: the wind
+// leans the grass and throws the leaves further, rain shortens the leaf fall and lights a new pool
+// of blue-white motes along the ground, and star-snow leaves pale specks turning in the air. The day
+// cycle publishes its hour: at dusk and night the ordinary motes warm and brighten, and the ones
+// that were already green become the fireflies the isle is known for.
 
 import { TILE, VIEW } from './config.js';
 import { createRandom } from './random.js';
@@ -27,6 +33,8 @@ const MOTE_POOL = 56;
 const SMOKE_POOL = 26;
 const BIRD_POOL = 12;
 const CLOUD_POOL = 9;
+/** Weather-lit motes: rain sparks near the turf, pale snow specks near the hanging isle. */
+const DRIFT_POOL = 34;
 
 /** How many seconds of ambience a single frame may advance, even after a stall. */
 const MAX_STEP = 0.05;
@@ -47,6 +55,13 @@ export function createAmbient(seed, world) {
     smokeTimer: 0,
     flockTimer: 5,
     gust: 0,
+    wind: 0,
+    rain: false,
+    snow: false,
+    night: false,
+    moteLight: 1,
+    driftTimer: 0,
+    driftKind: 0,
   };
 
   // ---------------------------------------------------------------- pools
@@ -95,6 +110,26 @@ export function createAmbient(seed, world) {
   const birds = [];
   for (let i = 0; i < BIRD_POOL; i += 1) {
     birds.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, flap: 0, size: 1, lean: 0, life: 0 });
+  }
+
+  // Weather motes live in the same tile space as leaves and grass, but they belong to the air
+  // rather than to a surface: rain sparks hover just above the turf, snow specks turn under the
+  // sky isle. One pool, two palettes, decided at spawn time and never re-read from the weather.
+  const drift = [];
+  for (let i = 0; i < DRIFT_POOL; i += 1) {
+    drift.push({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      phase: 0,
+      speed: 0,
+      size: 1,
+      life: 0,
+      maxLife: 1,
+      kind: 0,
+    });
   }
 
   const clouds = [];
@@ -312,6 +347,40 @@ export function createAmbient(seed, world) {
     }
   }
 
+  /** One weather-lit mote: `kind` 0 is rain, 1 is star-snow. */
+  function spawnDrift(kind) {
+    for (let i = 0; i < DRIFT_POOL; i += 1) {
+      const mote = drift[i];
+      if (mote.active) continue;
+      const cam = state.worldCamera;
+      const left = Math.floor(cam.x / TILE);
+      const right = Math.ceil((cam.x + VIEW.width) / TILE);
+      const x = left + random() * Math.max(1, right - left);
+      if (kind === 0) {
+        // A rain spark sits low over the ground isle, close enough to read as reflected lamp-light.
+        const top = world.groundTop[clamp(Math.floor(x), 0, world.width - 1)];
+        if (top < 2) return;
+        mote.x = x;
+        mote.y = top - 0.2 - random() * 2.2;
+        mote.vy = -0.1 - random() * 0.3;
+      } else {
+        const bottom = world.skyBottomRow[clamp(Math.floor(x), 0, world.width - 1)];
+        mote.x = x;
+        mote.y = (bottom > 2 ? bottom : 17) + 0.4 + random() * 4.5;
+        mote.vy = 0.08 + random() * 0.22;
+      }
+      mote.active = true;
+      mote.vx = (random() - 0.5) * 0.4;
+      mote.phase = random() * TAU;
+      mote.speed = 0.7 + random() * 1.6;
+      mote.size = 0.7 + random() * 1.3;
+      mote.maxLife = 2.4 + random() * 3.2;
+      mote.life = mote.maxLife;
+      mote.kind = kind;
+      return;
+    }
+  }
+
   function spawnSmoke(gravity) {
     for (let i = 0; i < SMOKE_POOL; i += 1) {
       const puff = smoke[i];
@@ -350,8 +419,9 @@ export function createAmbient(seed, world) {
       bird.life = 30;
       placed += 1;
     }
-    // Flocks return at a lazy, irregular interval, but always on the seeded sequence.
-    state.flockTimer = 11 + random() * 15;
+    // Flocks return at a lazy, irregular interval, but always on the seeded sequence. Rain keeps
+    // them on the ground longer; a clear hour is when the sky belongs to them.
+    state.flockTimer = (11 + random() * 15) * (state.rain ? 1.9 : 1);
   }
 
   // ---------------------------------------------------------------- update
@@ -371,14 +441,29 @@ export function createAmbient(seed, world) {
     state.clock += dt;
 
     const gravity = game.gravity < 0 ? -1 : 1;
-    // Two detuned sines make a slow, irregular gust that never grows with time.
+    // Two detuned sines make a slow, irregular gust that never grows with time; the weather adds
+    // its own running gust and wetness on top, read once per frame so the hot loop stays scalar.
     state.gust = Math.sin(state.clock * 0.19) * 1.4 + Math.sin(state.clock * 0.47 + 1.3) * 0.6;
+    const weather = game.weather;
+    if (weather !== undefined) {
+      state.wind = weather.bend();
+      state.rain = weather.raining();
+      state.snow = weather.snowing();
+    }
+    const day = game.day;
+    if (day !== undefined) {
+      state.night = day.isNight();
+      state.moteLight = day.moteLight();
+    }
+    const windAbs = Math.min(1.4, Math.abs(state.wind));
 
-    // Leaves: let go every fraction of a second, then tumble with the live gravity.
+    // Leaves: let go every fraction of a second, then tumble with the live gravity. Wind hurries
+    // them off the turf and rain weighs the fall down; a calm hour is the slow, patient version.
     state.leafTimer -= dt;
     if (state.leafTimer <= 0) {
-      spawnLeaf(state.worldCamera, gravity);
-      state.leafTimer = 0.28 + random() * 0.5;
+      if (!state.rain || random() < 0.55) spawnLeaf(state.worldCamera, gravity);
+      const hurry = 1 - windAbs * 0.34;
+      state.leafTimer = (0.28 + random() * 0.5) * Math.max(0.35, hurry);
     }
     for (let i = 0; i < leaves.length; i += 1) {
       const leaf = leaves[i];
@@ -390,7 +475,8 @@ export function createAmbient(seed, world) {
       }
       leaf.phase += dt * 1.8;
       leaf.spin += leaf.spinRate * dt;
-      leaf.vx += Math.sin(leaf.phase) * leaf.sway * dt;
+      leaf.vx += (Math.sin(leaf.phase) * leaf.sway + state.wind * 1.6) * dt;
+      leaf.vy += state.wind * 0.12 * gravity * dt;
       leaf.vx *= 1 - dt * 0.7;
       leaf.vy += gravity * 1.4 * dt;
       leaf.x += leaf.vx * dt;
@@ -401,7 +487,12 @@ export function createAmbient(seed, world) {
     // Motes: fireflies that climb against gravity and loop back to the sky isle when they stray.
     let motesActive = 0;
     for (let i = 0; i < motes.length; i += 1) if (motes[i].active) motesActive += 1;
-    if (motesActive < MOTE_POOL - 4 && random() < dt * 4) spawnMote();
+    // Wet air carries more light; a clear noon carries least. Night lifts the count again.
+    const moteRate = dt * (3.4 + (state.rain ? 3.2 : 0) + (state.night ? 1.8 : 0));
+    if (motesActive < MOTE_POOL - 4) {
+      if (random() < moteRate) spawnMote();
+      if (state.rain && random() < dt * 2.4) spawnMote();
+    }
     for (let i = 0; i < motes.length; i += 1) {
       const mote = motes[i];
       if (!mote.active) continue;
@@ -412,16 +503,16 @@ export function createAmbient(seed, world) {
       }
       mote.phase += dt * mote.speed;
       mote.vy = (0.08 + 0.16 * (0.5 + 0.5 * Math.sin(mote.phase))) * -gravity;
-      mote.x += (mote.vx + Math.sin(mote.phase * 0.7) * 0.12) * dt;
+      mote.x += (mote.vx + Math.sin(mote.phase * 0.7) * 0.12 + state.wind * 0.22) * dt;
       mote.y += mote.vy * dt;
       if (mote.life < 1) mote.size *= 1 - dt * 1.5;
     }
 
-    // Smoke: a slow chimney column above each hearth, leaning with the gust.
+    // Smoke: a slow chimney column above each hearth, leaning with the gust and thinned by rain.
     state.smokeTimer -= dt;
     if (state.smokeTimer <= 0) {
-      spawnSmoke(gravity);
-      state.smokeTimer = 0.55 + random() * 0.75;
+      if (!state.rain || random() < 0.5) spawnSmoke(gravity);
+      state.smokeTimer = (0.55 + random() * 0.75) * (state.rain ? 1.5 : 1);
     }
     for (let i = 0; i < smoke.length; i += 1) {
       const puff = smoke[i];
@@ -432,10 +523,34 @@ export function createAmbient(seed, world) {
         continue;
       }
       puff.drift += dt * 0.6;
-      puff.x += (puff.vx + Math.sin(puff.drift) * 0.08) * dt;
+      puff.x += (puff.vx + Math.sin(puff.drift) * 0.08 + state.wind * 0.46) * dt;
       puff.y += puff.vy * dt;
       puff.size += dt * 0.9;
       puff.vy *= 1 - dt * 0.15;
+    }
+
+    // Weather motes: rain sparks low over the turf, star-snow specks under the sky isle. They are
+    // deliberately short-lived, so a spell ending empties the air within a couple of seconds.
+    const weatherKind = state.snow ? 1 : state.rain ? 0 : -1;
+    if (weatherKind >= 0) {
+      state.driftTimer -= dt;
+      if (state.driftTimer <= 0) {
+        state.driftKind = weatherKind;
+        spawnDrift(state.driftKind);
+        state.driftTimer = 0.12 + random() * 0.28;
+      }
+    }
+    for (let i = 0; i < drift.length; i += 1) {
+      const mote = drift[i];
+      if (!mote.active) continue;
+      mote.life -= dt;
+      if (mote.life <= 0 || (mote.kind === 0 && !state.rain) || (mote.kind === 1 && !state.snow)) {
+        mote.active = false;
+        continue;
+      }
+      mote.phase += dt * mote.speed;
+      mote.x += (mote.vx + Math.sin(mote.phase * 0.8) * 0.16 + state.wind * 0.3) * dt;
+      mote.y += motyDirection(mote, dt, gravity);
     }
 
     // Birds: long, straight crossings, a beat apart, with no reaction to the flip at all.
@@ -450,6 +565,12 @@ export function createAmbient(seed, world) {
       bird.flap += dt * 8.5;
       if (bird.x < -160 || bird.x > VIEW.width + 160 || bird.life <= 0) bird.active = false;
     }
+  }
+
+  /** Weather motes rise against the live gravity, and rain sparks sink slowly beside them. */
+  function motyDirection(mote, dt, gravity) {
+    if (mote.kind === 0) return mote.vy * dt;
+    return (0.1 + 0.2 * (0.5 + 0.5 * Math.sin(mote.phase))) * -gravity * dt;
   }
 
   // ---------------------------------------------------------------- drawing
@@ -474,8 +595,8 @@ export function createAmbient(seed, world) {
       const span = VIEW.width + 760;
       const x = (((cloud.x + clock * cloud.speed - cam.x * cloud.parallax) % span) + span) % span - 380;
       const y = cloud.y + Math.sin(clock * 0.11 + cloud.wobble) * 4 - mix * 14;
-      ctx.globalAlpha = cloud.alpha * (1 - mix * 0.25);
-      ctx.fillStyle = mix > 0.5 ? '#e6c8ff' : '#d9efff';
+      ctx.globalAlpha = cloud.alpha * (1 - mix * 0.25) * (state.night ? 0.5 : 1);
+      ctx.fillStyle = state.night ? '#b9c4ea' : mix > 0.5 ? '#e6c8ff' : '#d9efff';
       ctx.beginPath();
       ctx.ellipse(x, y, cloud.w * 0.34, cloud.h, 0, 0, TAU);
       ctx.ellipse(x - cloud.w * 0.22, y + cloud.h * 0.3, cloud.w * 0.24, cloud.h * 0.8, 0, 0, TAU);
@@ -485,7 +606,7 @@ export function createAmbient(seed, world) {
     ctx.globalAlpha = 1;
 
     // Birds: small dark chevrons, wings beating, very slightly shifted by the camera.
-    const ink = mix > 0.5 ? 'rgba(38, 20, 54, 0.6)' : 'rgba(14, 40, 52, 0.52)';
+    const ink = state.night ? 'rgba(18, 24, 56, 0.62)' : mix > 0.5 ? 'rgba(38, 20, 54, 0.6)' : 'rgba(14, 40, 52, 0.52)';
     ctx.strokeStyle = ink;
     ctx.lineWidth = 1.5;
     ctx.lineCap = 'round';
@@ -519,7 +640,7 @@ export function createAmbient(seed, world) {
       if (px < -40 || px > VIEW.width + 40) continue;
       const py = tuft.y * TILE - cam.y;
       if (py < -20 || py > VIEW.height + 20) continue;
-      const wind = Math.sin(clock * 1.25 + tuft.phase + tuft.x * 0.09) * 1.5 + state.gust;
+      const wind = Math.sin(clock * 1.25 + tuft.phase + tuft.x * 0.09) * 1.5 + state.gust + state.wind * 6;
       const lean = wind * 0.55 + tuft.lean * 2;
       const base = tuft.dir > 0 ? py + 2 : py - 2;
       const sign = -tuft.dir;
@@ -560,7 +681,14 @@ export function createAmbient(seed, world) {
       ctx.translate(x, y);
       ctx.rotate(leaf.spin);
       ctx.globalAlpha = 0.28 + leaf.fade * 0.55;
-      ctx.fillStyle = leaf.hue > 0.62 ? 'rgba(255, 190, 112, 1)' : leaf.hue > 0.3 ? 'rgba(120, 226, 166, 1)' : 'rgba(206, 238, 156, 1)';
+      // At night a leaf catches only the isle's own light; in rain it is darker and heavier.
+      const shade = state.rain ? 0.72 : state.night ? 0.66 : 0.9;
+      ctx.fillStyle =
+        leaf.hue > 0.62
+          ? `rgba(255, 190, 112, ${shade})`
+          : leaf.hue > 0.3
+            ? `rgba(120, 226, 166, ${shade})`
+            : `rgba(206, 238, 156, ${shade})`;
       ctx.beginPath();
       ctx.ellipse(0, 0, leaf.size * 1.35, leaf.size * 0.62, 0, 0, TAU);
       ctx.fill();
@@ -594,15 +722,40 @@ export function createAmbient(seed, world) {
       if (x < -20 || x > VIEW.width + 20 || y < -20 || y > VIEW.height + 20) continue;
       const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(mote.phase * 2.1));
       const fade = clamp(mote.life * 0.7, 0, 1);
-      ctx.globalAlpha = pulse * fade * 0.85;
-      ctx.fillStyle = mote.green ? '#a8ffcf' : '#ffe7a8';
+      // By day motes are dust; at night the green ones turn into fireflies and the warm ones into
+      // lantern specks. Rain adds a cool halo without washing the hour's colour away.
+      const green = mote.green;
+      ctx.globalAlpha = pulse * fade * 0.85 * state.moteLight;
+      ctx.fillStyle = green ? (state.night ? '#a8ffcf' : '#b9f0d5') : state.rain ? '#d8f2ff' : '#ffe7a8';
       ctx.beginPath();
-      ctx.arc(x, y, mote.size * (1 + pulse * 0.4), 0, TAU);
+      ctx.arc(x, y, mote.size * (1 + pulse * 0.4) * (state.night ? 1.15 : 1), 0, TAU);
       ctx.fill();
-      ctx.globalAlpha = pulse * fade * 0.16;
+      ctx.globalAlpha = pulse * fade * state.moteLight * (state.night ? 0.26 : 0.16);
       ctx.beginPath();
-      ctx.arc(x, y, mote.size * 4.2, 0, TAU);
+      ctx.arc(x, y, mote.size * (state.night ? 5 : 4.2), 0, TAU);
       ctx.fill();
+    }
+
+    // Weather motes last: rain sparks are blue-white and close to the ground, snow specks are pale
+    // and turn slowly. Both fade with the spell, so the air clears when the shower passes.
+    for (let i = 0; i < drift.length; i += 1) {
+      const mote = drift[i];
+      if (!mote.active) continue;
+      const x = worldX(mote.x, cam);
+      const y = worldY(mote.y, cam);
+      if (x < -20 || x > VIEW.width + 20 || y < -20 || y > VIEW.height + 20) continue;
+      const t = clamp(mote.life / mote.maxLife, 0, 1);
+      const pulse = 0.5 + 0.5 * Math.sin(mote.phase * 2.4);
+      ctx.globalAlpha = (0.22 + pulse * 0.5) * Math.min(1, t * 1.8);
+      ctx.fillStyle = mote.kind === 0 ? '#cfeaff' : '#eaf4ff';
+      ctx.beginPath();
+      ctx.arc(x, y, mote.size * (0.7 + pulse * 0.5), 0, TAU);
+      ctx.fill();
+      if (mote.kind === 1) {
+        ctx.globalAlpha *= 0.6;
+        ctx.fillRect(x - mote.size * 2.2, y - 0.3, mote.size * 4.4, 0.6);
+        ctx.fillRect(x - 0.3, y - mote.size * 2.2, 0.6, mote.size * 4.4);
+      }
     }
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
@@ -618,10 +771,20 @@ export function createAmbient(seed, world) {
       let leafCount = 0;
       let moteCount = 0;
       let birdCount = 0;
+      let driftCount = 0;
       for (let i = 0; i < leaves.length; i += 1) leafCount += leaves[i].active ? 1 : 0;
       for (let i = 0; i < motes.length; i += 1) moteCount += motes[i].active ? 1 : 0;
       for (let i = 0; i < birds.length; i += 1) birdCount += birds[i].active ? 1 : 0;
-      return { leaves: leafCount, motes: moteCount, birds: birdCount, tufts: tufts.length, clouds: clouds.length };
+      for (let i = 0; i < drift.length; i += 1) driftCount += drift[i].active ? 1 : 0;
+      return {
+        leaves: leafCount,
+        motes: moteCount,
+        birds: birdCount,
+        drift: driftCount,
+        tufts: tufts.length,
+        clouds: clouds.length,
+        wind: Number(state.wind.toFixed(2)),
+      };
     },
   };
 }

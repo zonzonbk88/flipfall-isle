@@ -1,43 +1,122 @@
-// Flipfall Isle, an entry for make.fun's Make Minecraft (with a twist!): a 2D block sandbox played
-// in a desktop browser. Two floating islands face each other — a grassy amber-and-teal ground island
-// below, a violet sky island hanging upside-down above — and every 25 seconds gravity reverses, so
-// the player and any loose sand fall up or down between them. Mine the blocks, build with the six-slot
-// hotbar, collect eight star-gems (five buried, three in the underside of the sky isle) and stand at
-// the beacon shrine to win. Sound effects and a two-mood chiptune score are synthesized in WebAudio,
-// so the game ships no audio files: a warm ground loop that crossfades to a lighter, sparser sky loop
-// at every flip, with M muting the music alone. The game is plain static files in game/ (index.html and its ES modules,
-// no library, no network request) and this program hands it in: it copies game/ and screenshots/ to
-// /output and writes /output/dossier.json, the summary the judge reads, with the vendored make.fun
-// library.
+// Flipfall Isle's hand-in.
 //
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// This script packages the playable game for the bounty: it copies game/ (the static page and its
+// ES modules, which need no build step) and screenshots/ (the JPEG renders of the finished isle)
+// into the output directory, then asks the vendored make.fun library to describe everything in
+// dossier.json. The dossier is what the judge reads, so this is the one place that must agree
+// exactly with the gate's limits.
+//
+// Run it with:   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+//
+// Node 22+ runs the .ts file directly; the only imports are Node's standard library and the
+// make.fun dossier builder under vendor/, which is vendored byte for byte and never edited.
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+/** The limits the bounty's gate applies to an entry, passed through untouched. */
+const CAPS = {
+  text_max_bytes: 163_840,
+  screenshots: { max: 4, max_bytes: 262_144 },
+  game_max_files: 993,
+  game_max_bytes: 50_331_648,
+  game_path_max_bytes: 1000,
+};
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+/** The repository root: this file sits at the top of it beside game/ and screenshots/. */
+const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)));
+const GAME_DIR = join(ROOT, 'game');
+const SHOTS_DIR = join(ROOT, 'screenshots');
+const OUT_DIR = resolve(process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
-// The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
-// scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
-// files, in all, or a path under game/ over 1000 bytes: game/ counts beside /output's own 1000-entry cap, its
-// screenshots/ and dossier.json).
-writeFileSync(
-  join(out, 'dossier.json'),
-  buildDossier(out, {
-    text_max_bytes: 163840,
-    screenshots: { max: 4, max_bytes: 262144 },
-    game_max_files: 993,
-    game_max_bytes: 50331648,
-    game_path_max_bytes: 1000,
-  }),
-);
+/** Walk a directory and total its regular files and bytes; for the report, not the dossier. */
+function measure(dir: string): { files: number; bytes: number } {
+  let files = 0;
+  let bytes = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const inner = measure(path);
+      files += inner.files;
+      bytes += inner.bytes;
+    } else if (entry.isFile()) {
+      files += 1;
+      bytes += statSync(path).size;
+    }
+  }
+  return { files, bytes };
+}
+
+/** Fail the hand-in with a message a person can act on, rather than a stack trace. */
+function require(condition: boolean, message: string): void {
+  if (!condition) {
+    console.error(`main.ts: ${message}`);
+    process.exit(1);
+  }
+}
+
+/** Replace a directory in the output, so a second run never leaves stale files behind. */
+function replaceDir(source: string, destination: string): { files: number; bytes: number } {
+  rmSync(destination, { recursive: true, force: true });
+  cpSync(source, destination, { recursive: true });
+  return measure(destination);
+}
+
+const started = Date.now();
+console.log('Flipfall Isle — packaging the entry');
+console.log(`  repository : ${ROOT}`);
+console.log(`  output     : ${OUT_DIR}`);
+
+require(existsSync(GAME_DIR), `no game/ directory at ${GAME_DIR}`);
+require(statSync(GAME_DIR).isDirectory(), `game is not a directory at ${GAME_DIR}`);
+require(existsSync(join(GAME_DIR, 'index.html')), `game/index.html is missing at ${join(GAME_DIR, 'index.html')}`);
+
+// The page must actually load its boot module, and the dossier builder walks that import graph, so
+// check the one file main.js needs before copying anything.
+const page = readFileSync(join(GAME_DIR, 'index.html'), 'utf8');
+require(page.includes('src/main.js'), 'game/index.html does not load ./src/main.js');
+require(existsSync(join(GAME_DIR, 'src', 'main.js')), 'game/src/main.js is missing');
+require(resolve(OUT_DIR) !== GAME_DIR, 'the output directory cannot be game/ itself');
+require(!existsSync(OUT_DIR) || statSync(OUT_DIR).isDirectory(), `output path is not a directory: ${OUT_DIR}`);
+
+mkdirSync(OUT_DIR, { recursive: true });
+
+console.log('  copying game/');
+const game = replaceDir(GAME_DIR, join(OUT_DIR, 'game'));
+
+let shots = { files: 0, bytes: 0 };
+if (existsSync(SHOTS_DIR)) {
+  if (statSync(SHOTS_DIR).isDirectory()) {
+    console.log('  copying screenshots/');
+    shots = replaceDir(SHOTS_DIR, join(OUT_DIR, 'screenshots'));
+  } else {
+    console.warn('  screenshots is not a directory; skipping it');
+  }
+} else {
+  console.log('  no screenshots/ directory; the dossier will carry the game alone');
+}
+
+const dossierPath = join(OUT_DIR, 'dossier.json');
+let dossierBytes = 0;
+try {
+  const dossier = buildDossier(OUT_DIR, CAPS);
+  dossierBytes = Buffer.byteLength(dossier);
+  writeFileSync(dossierPath, dossier);
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  const limit = (error as { limit?: string }).limit;
+  console.error(`main.ts: buildDossier refused the entry${limit ? ` (limit: ${limit})` : ''}: ${message}`);
+  process.exit(1);
+}
+
+require(existsSync(dossierPath) && statSync(dossierPath).size === dossierBytes, 'dossier.json was not written');
+
+console.log('  build report');
+console.log(`    game files copied      : ${game.files} (${game.bytes} bytes)`);
+console.log(`    screenshots found      : ${shots.files} (${shots.bytes} bytes)`);
+console.log(`    dossier.json written   : ${dossierBytes} bytes`);
+console.log(`    dossier path           : ${dossierPath}`);
+console.log(`    finished in            : ${((Date.now() - started) / 1000).toFixed(2)} s`);
+console.log('  entry ready');

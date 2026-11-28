@@ -35,10 +35,14 @@ export function stageShot(game, name, pose = '') {
   const world = game.world;
   const cx = world.centerX;
 
+  // Each scene gets its own hour and weather, so the four stills between them show the day cycle
+  // and both precipitation kinds without changing what the scene is about.
   if (name === 'start') {
     game.run.mode = MODE.TITLE;
     game.run.clock = 2.4;
     game.run.flipTimer = 17;
+    game.day.setPhase(0.3);
+    game.weather.force('clear');
     focus(game, cx);
     return;
   }
@@ -48,6 +52,8 @@ export function stageShot(game, name, pose = '') {
   game.run.messageT = 0;
 
   if (name === 'play' && pose === 'sky') {
+    game.day.setPhase(0.86);
+    game.weather.force('snow', 0.55);
     game.gravity = -1;
     game.skyMix = 1;
     const p = game.player;
@@ -95,6 +101,9 @@ export function stageShot(game, name, pose = '') {
     return;
   }
 
+  // The ground-level play still is the dusk one: a low orange hour under a passing shower.
+  game.day.setPhase(name === 'play' ? 0.745 : 0.4);
+  game.weather.force(name === 'play' ? 'rain' : 'clear', name === 'play' ? 0.58 : 0);
   game.gravity = 1;
   game.skyMix = 0;
   game.player.gravity = 1;
@@ -126,6 +135,9 @@ export function stageShot(game, name, pose = '') {
     focus(game, game.player.x + 3);
     game.run.message = '';
     game.run.messageT = 0;
+    // A little real progress on the objectives panel, so the HUD still is not empty.
+    for (let i = 0; i < 5; i += 1) game.quests.onBlock(game, 1);
+    game.quests.onFlip(game);
     game.mouse.x = tx * TILE - game.camera.x + TILE / 2;
     game.mouse.y = ty * TILE - game.camera.y + TILE / 2;
     game.hover = { x: tx, y: ty };

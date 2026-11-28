@@ -1,9 +1,13 @@
 // Flipfall Isle's score, as a tiny software tracker: four voices (a round bass, a singing lead, a
 // glassy arpeggio and a brushed noise hat) driven by 16-step patterns over a four-bar loop. Every
 // note is synthesized on the fly in WebAudio; the game loads no audio files and makes no network
-// request. Two songs share one clock — "groundlight", a warm C-major promenade for gravity pulling
-// down, and "skylight", a high, airy Em-C-G-D figure for the turned-over world — so a flip can
-// crossfade between them without the phrase ever losing the beat.
+// request. Three songs share one clock — "groundlight", a warm C-major promenade for gravity
+// pulling down; "skylight", a high, airy Em-C-G-D figure for the turned-over world; and
+// "nightfall", a slow A-minor lantern song that takes over once the day cycle has gone dark. A
+// flip crossfades between the first two without the phrase ever losing the beat, and the night
+// arrangement is chosen on top of whichever gravity is running, so a night flip passes through the
+// same clock in a different colour. A small mixer below the song table balances all three against
+// each other, voice by voice.
 //
 // The scheduler wakes about a dozen times a second, looks a third of a second into the future and
 // stamps every step it can reach onto the AudioContext's clock. That is the standard WebAudio
@@ -160,6 +164,71 @@ const SONGS = {
     delay: { time: 0.56, feedback: 0.3, wet: 0.26 },
     level: { bass: 0.42, lead: 0.42, arp: 0.65, hat: 0.8 },
   },
+
+  nightfall: {
+    label: 'nightfall',
+    // Am — F — C — G, the same four bars as a lantern on a windowsill: low, slow, unhurried.
+    chords: [
+      { root: 45, triad: [0, 3, 7] },
+      { root: 41, triad: [0, 4, 7] },
+      { root: 48, triad: [0, 4, 7] },
+      { root: 43, triad: [0, 4, 7] },
+    ],
+    bass: [
+      [0, 33, 11, 0.85],
+      [13, 33, 2, 0.38],
+      [16, 29, 11, 0.78],
+      [29, 29, 2, 0.34],
+      [32, 36, 11, 0.8],
+      [45, 36, 2, 0.36],
+      [48, 31, 11, 0.76],
+      [61, 31, 2, 0.3],
+      [62, 43, 1.5, 0.24],
+    ],
+    lead: [
+      [4, 72, 5, 0.5],
+      [12, 76, 4, 0.4],
+      [20, 74, 5, 0.46],
+      [28, 72, 3, 0.34],
+      [36, 69, 6, 0.44],
+      [44, 77, 3, 0.3],
+      [48, 79, 5, 0.48],
+      [56, 74, 7, 0.36],
+    ],
+    arp: {
+      steps: [0, 6, 10, 16, 22, 26, 32, 38, 42, 48, 54, 58],
+      octave: 12,
+      length: 3.8,
+      volume: 0.042,
+      shapes: [
+        [0, 2, 1, 3],
+        [1, 3, 2, 0],
+        [0, 1, 3, 2],
+        [2, 0, 1, 3],
+      ],
+    },
+    hat: {
+      steps: [8, 24, 40, 56],
+      volume: 0.02,
+      length: 0.09,
+      accent: 0.85,
+    },
+    delay: { time: 0.68, feedback: 0.36, wet: 0.3 },
+    level: { bass: 0.55, lead: 0.3, arp: 0.55, hat: 0.6 },
+  },
+};
+
+/**
+ * The mixer. Every arrangement is authored at its own natural velocity, and this table is the one
+ * place that decides how loud each of them sits next to the others: a master trim per song, then a
+ * trim per voice so the night's bass can carry while its hat almost disappears. The scheduler reads
+ * it on every row; `applyMood` reads the master trim when it crossfades, which keeps a fade from
+ * landing three decibels off because the incoming song was written hotter.
+ */
+const MIXER = {
+  ground: { master: 1.0, bass: 1.0, lead: 1.0, arp: 1.0, hat: 1.0 },
+  sky: { master: 0.9, bass: 0.95, lead: 1.06, arp: 0.88, hat: 0.72 },
+  nightfall: { master: 1.06, bass: 1.14, lead: 0.92, arp: 1.1, hat: 0.42 },
 };
 
 /**
@@ -237,6 +306,8 @@ export function createMusic(audio) {
   let soft = false;
   let playing = false;
   let mood = 'ground';
+  let skyWanted = false;
+  let nightWanted = false;
   let stepIndex = 0;
   let nextStepTime = 0;
   let timer = null;
@@ -282,7 +353,7 @@ export function createMusic(audio) {
     for (const name of Object.keys(COMPILED)) {
       const song = SONGS[name];
       const bus = ctx.createGain();
-      bus.gain.value = name === mood ? 1 : 0.0001;
+      bus.gain.value = name === mood ? MIXER[name].master : 0.0001;
       bus.connect(musicGain);
       songBuses[name] = {
         bus,
@@ -391,19 +462,22 @@ export function createMusic(audio) {
       const events = rows[step];
       if (events.length === 0) continue;
       const bus = songBuses[name];
+      const mix = MIXER[name];
+      // A different jitter salt per song, so the three do not breathe in step.
+      const salt = name === 'ground' ? 11 : name === 'sky' ? 29 : 53;
       for (const event of events) {
         // A whisper of velocity drift keeps repeated patterns from sounding stamped.
-        const human = 0.92 + jitter(step, name === 'ground' ? 11 : 29) * 0.16;
+        const human = 0.92 + jitter(step, salt) * 0.16;
         const velocity = event.velocity * human;
         if (event.voice === 'bass') {
-          bass(when, event.note, event.length, velocity, song.level.bass, bus.bus);
+          bass(when, event.note, event.length, velocity, song.level.bass * mix.bass, bus.bus);
         } else if (event.voice === 'lead') {
-          lead(when, event.note, event.length, velocity, song.level.lead, bus.bus);
-          lead(when + 0.012, event.note, event.length * 0.7, velocity * 0.4, song.level.lead, bus.leadDelay);
+          lead(when, event.note, event.length, velocity, song.level.lead * mix.lead, bus.bus);
+          lead(when + 0.012, event.note, event.length * 0.7, velocity * 0.4, song.level.lead * mix.lead, bus.leadDelay);
         } else if (event.voice === 'arp') {
-          arp(when, event.note, event.length, velocity, song.level.arp, bus.bus);
+          arp(when, event.note, event.length, velocity, song.level.arp * mix.arp, bus.bus);
         } else {
-          hat(when, event.length, velocity, song.level.hat, bus.bus);
+          hat(when, event.length, velocity, song.level.hat * mix.hat, bus.bus);
         }
       }
     }
@@ -443,8 +517,26 @@ export function createMusic(audio) {
   function applyMood(seconds) {
     if (!attached) return;
     for (const name of Object.keys(songBuses)) {
-      ramp(songBuses[name].bus.gain, name === mood ? 1 : 0.0001, seconds);
+      ramp(songBuses[name].bus.gain, name === mood ? MIXER[name].master : 0.0001, seconds);
     }
+  }
+
+  /**
+   * The one place that decides which of the three phrases should be playing. Night wins over the
+   * flipped sky, because the hour is a stronger colour than the gravity: once the isle is dark, the
+   * lantern song is the score whether the player is standing on the turf or hanging underneath the
+   * sky isle. The flip still crossfades the other two the rest of the day.
+   */
+  function pickMood() {
+    if (nightWanted) return 'nightfall';
+    return skyWanted ? 'sky' : 'ground';
+  }
+
+  function refreshMood(seconds) {
+    const next = pickMood();
+    if (next === mood) return;
+    mood = next;
+    if (attached) applyMood(seconds);
   }
 
   function begin() {
@@ -474,10 +566,7 @@ export function createMusic(audio) {
       wanted = true;
       // The context may still be waiting for a gesture: onUnlock finishes the job in that case.
       if (!attach()) return this;
-      if (mood !== 'ground') {
-        mood = 'ground';
-        if (playing) applyMood(CROSSFADE);
-      }
+      refreshMood(playing ? CROSSFADE : 0.02);
       begin();
       return this;
     },
@@ -492,11 +581,21 @@ export function createMusic(audio) {
 
     /** Crossfade to the sky phrase (true) or back to the ground phrase (false). */
     setMood(sky) {
-      const next = sky ? 'sky' : 'ground';
-      if (next === mood) return;
-      mood = next;
-      if (!attached) return;
-      applyMood(CROSSFADE);
+      skyWanted = !!sky;
+      refreshMood(CROSSFADE);
+    },
+
+    /**
+     * The day cycle's night switch. "nightfall" replaces whichever phrase the gravity asked for
+     * while the isle is dark, and the earlier phrase returns when dawn comes back.
+     */
+    setNight(on) {
+      nightWanted = !!on;
+      refreshMood(CROSSFADE);
+    },
+
+    isNight() {
+      return nightWanted;
     },
 
     /** Duck under the win and loss jingles, or lift back to the normal level. */
@@ -531,6 +630,12 @@ export function createMusic(audio) {
 
     currentMood() {
       return mood;
+    },
+
+    /** The mixer's balance, for the maker's console and the smoke test. */
+    mixInfo() {
+      const mix = MIXER[mood];
+      return { song: mood, master: mix.master, bass: mix.bass, lead: mix.lead, arp: mix.arp, hat: mix.hat };
     },
 
     /** The level the bus is heading for; the maker's console and the smoke test read it. */

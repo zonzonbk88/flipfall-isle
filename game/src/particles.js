@@ -1,7 +1,9 @@
 // The impact layer: the small, disposable flourishes that make mining and falling feel like they
 // touch something. Block chips spray when a block gives way, gem pickups throw a spray of gold
 // sparkles, every gravity flip cracks a shockwave ring across the screen, the player kicks up dust
-// on landing, and the beacon throws confetti when the eight gems are home.
+// on landing, and the beacon throws confetti when the eight gems are home. Weather feeds the same
+// pool: a raindrop meeting turf leaves a flat ripple and a handful of bright ticks, and a star-snow
+// flake catching the light throws a tiny four-point sparkle that fades where it was born.
 //
 // One fixed pool of plain particle objects backs every effect. Nothing is allocated while the game
 // runs: emit() walks a ring of preallocated slots and overwrites the oldest one when the pool is
@@ -19,12 +21,14 @@ import { createRandom } from './random.js';
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-/** Four hundred is enough for a gem burst, a flip ring and a victory's confetti at once. */
-const POOL = 420;
+/** Five hundred and sixty covers a gem burst, a flip ring, rain and a victory's confetti at once. */
+const POOL = 560;
 
-const KIND = { CHIP: 0, SPARK: 1, RING: 2, DUST: 3, CONFETTI: 4 };
+const KIND = { CHIP: 0, SPARK: 1, RING: 2, DUST: 3, CONFETTI: 4, RAIN_SPLASH: 5, SNOW_SPARKLE: 6 };
 
 const GEM_COLORS = ['#ffe08a', '#ffc24d', '#fff6d0', '#9dffe4'];
+const RAIN_COLORS = ['#d6f2ff', '#a9d8f5', '#eefaff'];
+const SNOW_COLORS = ['#ffffff', '#dff2ff', '#ffefc9', '#c9f7ff'];
 const CONFETTI_COLORS = ['#ffd166', '#9dffe4', '#f2a2c4', '#a08ddb', '#ffeec2', '#69d9d6'];
 const DUST_COLORS = ['#e8c99a', '#c9a878', '#f1dfbb'];
 const FLIP_COLORS = ['#e6c6ff', '#ffe0aa', '#9dffe4'];
@@ -254,6 +258,86 @@ export function createParticles(seed = 1) {
     }
   }
 
+  /**
+   * A raindrop landing on turf: one flat ripple that widens and dies, and a few bright ticks
+   * thrown up out of the impact. Strength scales with the shower's intensity.
+   */
+  function rainSplash(x, y, strength = 1) {
+    const drop = clamp(strength, 0.3, 1.4);
+    const ripple = slot();
+    ripple.active = true;
+    ripple.kind = KIND.RAIN_SPLASH;
+    ripple.x = x;
+    ripple.y = y;
+    ripple.vx = 0;
+    ripple.vy = 0;
+    ripple.drag = 0;
+    ripple.gravity = 0;
+    ripple.life = 0.26 + drop * 0.24;
+    ripple.maxLife = ripple.life;
+    ripple.size = 0.18 + drop * 0.16;
+    ripple.grow = 1.8 + drop * 2.6;
+    ripple.width = 1;
+    ripple.color = '#c6ecff';
+    ripple.glow = false;
+    ripple.alpha = 0.42 + drop * 0.2;
+    ripple.rotation = 0;
+    ripple.spin = 0;
+    ripple.wobble = 0;
+
+    const ticks = 2 + Math.floor(drop * 4);
+    for (let i = 0; i < ticks; i += 1) {
+      const p = slot();
+      const side = random() < 0.5 ? -1 : 1;
+      p.active = true;
+      p.kind = KIND.RAIN_SPLASH;
+      p.x = x + (random() - 0.5) * 0.24;
+      p.y = y;
+      p.vx = side * (0.5 + random() * 2.2) * drop;
+      p.vy = -(1.1 + random() * 2.1) * drop;
+      p.drag = 1.7;
+      p.gravity = 1.25;
+      p.life = 0.22 + random() * 0.28;
+      p.maxLife = p.life;
+      p.size = 0.45 + random() * 0.7;
+      p.grow = 0;
+      p.width = 0;
+      p.color = RAIN_COLORS[Math.floor(random() * RAIN_COLORS.length)];
+      p.glow = false;
+      p.alpha = 0.7 + random() * 0.3;
+      p.rotation = 0;
+      p.spin = 0;
+      p.wobble = 0;
+    }
+  }
+
+  /** A star-snow flake catching the light: a tiny additive cross that drifts and fades. */
+  function snowSparkle(x, y, strength = 1) {
+    const amount = 1 + (random() < 0.5 ? 1 : 0);
+    for (let i = 0; i < amount; i += 1) {
+      const p = slot();
+      p.active = true;
+      p.kind = KIND.SNOW_SPARKLE;
+      p.x = x + (random() - 0.5) * 0.5;
+      p.y = y + (random() - 0.5) * 0.5;
+      p.vx = (random() - 0.5) * 0.35;
+      p.vy = 0.1 + random() * 0.24;
+      p.drag = 0.6;
+      p.gravity = 0;
+      p.life = 0.45 + random() * 0.55;
+      p.maxLife = p.life;
+      p.size = (0.6 + random() * 1.1) * clamp(strength, 0.4, 1.5);
+      p.grow = 0;
+      p.width = 0;
+      p.color = SNOW_COLORS[Math.floor(random() * SNOW_COLORS.length)];
+      p.glow = true;
+      p.alpha = 0.85;
+      p.rotation = 0;
+      p.spin = 0;
+      p.wobble = random() * TAU;
+    }
+  }
+
   /** One fixed step. `gravity` is the game's signed gravity, +1 down, -1 up. */
   function update(dt, gravity) {
     if (dt <= 0) return;
@@ -280,8 +364,11 @@ export function createParticles(seed = 1) {
         p.rotation += p.spin * dt;
       } else if (p.kind === KIND.CHIP) {
         p.rotation += p.spin * dt;
-      } else if (p.kind === KIND.RING) {
+      } else if (p.kind === KIND.RING || (p.kind === KIND.RAIN_SPLASH && p.grow > 0)) {
         p.size += p.grow * dt;
+      } else if (p.kind === KIND.SNOW_SPARKLE) {
+        p.wobble += dt * 5;
+        p.x += Math.sin(p.wobble) * 0.12 * dt;
       }
     }
   }
@@ -322,6 +409,47 @@ export function createParticles(seed = 1) {
         ctx.beginPath();
         ctx.arc(px, py, p.size * (0.7 + (1 - alpha) * 1.2), 0, TAU);
         ctx.fill();
+        continue;
+      }
+      if (p.kind === KIND.SNOW_SPARKLE) {
+        if (!additive) {
+          ctx.globalCompositeOperation = 'lighter';
+          additive = true;
+        }
+        const arm = p.size * TILE * (0.6 + alpha * 0.9);
+        ctx.globalAlpha = alpha * 0.9;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(px - arm, py - 0.35, arm * 2, 0.7);
+        ctx.fillRect(px - 0.35, py - arm, 0.7, arm * 2);
+        ctx.globalAlpha = alpha * 0.55;
+        ctx.beginPath();
+        ctx.arc(px, py, p.size * 0.8, 0, TAU);
+        ctx.fill();
+        continue;
+      }
+      if (p.kind === KIND.RAIN_SPLASH && p.grow > 0) {
+        // The ripple: a flat ellipse spreading along the ground, never a full circle. It is the one
+        // splash element that is not additive, so put the compositor back before it draws.
+        if (additive) {
+          ctx.globalCompositeOperation = 'source-over';
+          additive = false;
+        }
+        ctx.globalAlpha = alpha * 0.55;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.ellipse(px, py, p.size * TILE, p.size * TILE * 0.3, 0, 0, TAU);
+        ctx.stroke();
+        continue;
+      }
+      if (p.kind === KIND.RAIN_SPLASH) {
+        if (!additive) {
+          ctx.globalCompositeOperation = 'lighter';
+          additive = true;
+        }
+        ctx.globalAlpha = alpha * 0.75;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(px - 0.4, py - p.size * 1.6, 0.9, p.size * 1.8);
         continue;
       }
       if (additive) {
@@ -366,6 +494,8 @@ export function createParticles(seed = 1) {
     flipWave,
     landingDust,
     confetti,
+    rainSplash,
+    snowSparkle,
     /** How much of the pool is in flight, for the smoke test and the maker's console. */
     count() {
       let n = 0;

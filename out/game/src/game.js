@@ -11,6 +11,7 @@ import {
   FLIP_WARNING,
   GEM,
   GEM_TOTAL,
+  GROUND,
   HOTBAR,
   MAX_HEARTS,
   MODE,
@@ -21,8 +22,11 @@ import {
 import { createRandom } from './random.js';
 import { createPlayer, playerCenter, respawnPlayer, updatePlayer } from './player.js';
 import { createAudio } from './audio.js';
+import { createDayCycle } from './daycycle.js';
 import { createMusic } from './music.js';
 import { createParticles } from './particles.js';
+import { createQuests } from './quests.js';
+import { createWeather } from './weather.js';
 import { createWorld } from './world.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -35,6 +39,10 @@ export function scoreOf(run) {
 export function createGame(seed) {
   const game = { seed, audio: createAudio() };
   game.music = createMusic(game.audio);
+  // The three atmosphere systems share the run clock but never write to the simulation.
+  game.day = createDayCycle(seed);
+  game.weather = createWeather(seed);
+  game.quests = createQuests(seed);
   resetGame(game, seed);
   return game;
 }
@@ -86,6 +94,9 @@ export function resetGame(game, seed = game.seed) {
   game.winFlash = 0;
   game.thockT = 0;
   game.best = 0;
+  game.day.reset(seed);
+  game.weather.reset(seed);
+  game.quests.reset(seed, game);
 }
 
 export function startRun(game) {
@@ -97,6 +108,7 @@ export function startRun(game) {
   game.music.start();
   game.music.setMood(false);
   game.music.setSoft(false);
+  game.quests.beginRun();
 }
 
 /** The tile under a screen point, or null outside the world. */
@@ -151,8 +163,10 @@ export function breakBlock(game, x, y) {
   game.fx.miningChips(x + 0.5, y + 0.5, pal);
   game.fx.crackDust(x + 0.5, y + 0.5, pal);
   game.run.messageT = 0;
+  game.quests.onBlock(game, id);
   if (id === GEM) {
     game.run.gems += 1;
+    game.quests.onGem(game);
     game.audio.gem(game.run.gems - 1);
     game.fx.gemSparkle(x + 0.5, y + 0.5);
     game.winFlash = Math.max(game.winFlash, 0.35);
@@ -191,6 +205,7 @@ export function placeBlock(game, x, y) {
   game.world.set(x, y, id);
   game.inventory[id] -= 1;
   game.run.blocksPlaced += 1;
+  game.quests.onPlace(game);
   game.audio.place();
   const pal = BLOCK_INFO[id].palette;
   spawnParticles(game, x + 0.5, y + 0.5, 5, {
@@ -227,6 +242,7 @@ function doFlip(game) {
   game.player.grounded = false;
   game.player.vy = game.gravity * 2.4;
   game.run.flips += 1;
+  game.quests.onFlip(game);
   game.run.warned = false;
   game.run.flipTimer = FLIP_PERIOD;
   game.camera.shake = 1;
@@ -258,11 +274,13 @@ function hurt(game) {
   game.hurtFlash = 1;
   game.camera.shake = Math.max(game.camera.shake, 0.8);
   game.mining.active = false;
+  game.quests.onHurt(game);
   if (game.run.hearts <= 0) {
     game.run.mode = MODE.LOST;
     game.run.finalScore = scoreOf(game.run);
     game.music.setSoft(true);
     game.audio.lose();
+    game.quests.onLose(game);
     return;
   }
   game.audio.hurt();
@@ -313,6 +331,12 @@ export function stepGame(game, dt, controls) {
 
   run.elapsed += dt;
   run.hintT = Math.max(0, run.hintT - dt);
+
+  // The first time the player actually stands on the hanging isle's underside, the sky-quest hook
+  // fires once for the run; the quest module owns the flag, so this costs a comparison a step.
+  if (game.gravity < 0 && game.player.grounded && game.player.y + game.player.h < GROUND.top - 3) {
+    game.quests.onSky(game);
+  }
 
   // The flip clock: a rising warning tone at three seconds, the flip itself at zero.
   run.flipTimer -= dt;
@@ -407,6 +431,7 @@ export function stepGame(game, dt, controls) {
     run.finalScore = scoreOf(run) + run.timeBonus;
     game.music.setSoft(true);
     game.audio.win();
+    game.quests.onWin(game);
     game.fx.confetti(shrine.x + 0.5, shrine.feetY - 1.5, game.gravity);
     game.winFlash = 1;
   }

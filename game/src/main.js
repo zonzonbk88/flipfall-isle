@@ -68,6 +68,8 @@ function runGame() {
     const restart = input.consume('KeyR');
     // M mutes the music alone on any screen; the sound effects keep playing.
     if (input.consume('KeyM')) game.music.toggle();
+    // Q folds the objectives panel down to a single line, or opens it again.
+    if (input.consume('KeyQ') && game.quests !== undefined) game.quests.togglePanel();
     const run = game.run;
 
     // Title, win and loss screens: settle their small effects and wait for a start.

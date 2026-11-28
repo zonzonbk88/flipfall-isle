@@ -260,6 +260,10 @@ export function createRenderer(canvas) {
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 
+    // The day cycle's hour: a wash of dawn, dusk or deep night over the base gradient, plus the
+    // horizon rim that tells the player which quarter of the four minutes they are in.
+    if (game.day !== undefined) game.day.sky(ctx, game);
+
     // A wide, soft celestial glow that warms the horizon.
     const glow = ctx.createRadialGradient(VIEW.width * 0.74, VIEW.height * 0.17, 10, VIEW.width * 0.74, VIEW.height * 0.17, 430);
     glow.addColorStop(0, mixColor('#ffe3ad', '#ffd0ef', mix));
@@ -282,18 +286,21 @@ export function createRenderer(canvas) {
     }
     ctx.globalAlpha = 1;
 
-    // The sun/moon disc.
-    ctx.save();
-    ctx.globalAlpha = 0.75;
-    const disc = ctx.createRadialGradient(VIEW.width * 0.74, VIEW.height * 0.17, 2, VIEW.width * 0.74, VIEW.height * 0.17, 54);
-    disc.addColorStop(0, mixColor('#fff4d6', '#ffe4f5', mix));
-    disc.addColorStop(0.55, mixColor('#fff5dc', '#ffe1f5', mix));
-    disc.addColorStop(1, 'rgba(255,240,210,0)');
-    ctx.fillStyle = disc;
-    ctx.beginPath();
-    ctx.arc(VIEW.width * 0.74, VIEW.height * 0.17, 54, 0, 6.28);
-    ctx.fill();
-    ctx.restore();
+    // The fixed sun/moon disc is the fallback for a game without the day cycle; the cycle draws its
+    // own sun and moon on the arc in day.back(), so this one is skipped entirely when it is present.
+    if (game.day === undefined) {
+      ctx.save();
+      ctx.globalAlpha = 0.75;
+      const disc = ctx.createRadialGradient(VIEW.width * 0.74, VIEW.height * 0.17, 2, VIEW.width * 0.74, VIEW.height * 0.17, 54);
+      disc.addColorStop(0, mixColor('#fff4d6', '#ffe4f5', mix));
+      disc.addColorStop(0.55, mixColor('#fff5dc', '#ffe1f5', mix));
+      disc.addColorStop(1, 'rgba(255,240,210,0)');
+      ctx.fillStyle = disc;
+      ctx.beginPath();
+      ctx.arc(VIEW.width * 0.74, VIEW.height * 0.17, 54, 0, 6.28);
+      ctx.fill();
+      ctx.restore();
+    }
 
     // Distant floating rock silhouettes, parallaxing slowest.
     for (const r of decor.rocks) {
@@ -377,6 +384,8 @@ export function createRenderer(canvas) {
     const y0 = Math.max(0, Math.floor(cam.y / TILE) - 1);
     const y1 = Math.min(world.height - 1, Math.ceil((cam.y + VIEW.height) / TILE) + 1);
     const clock = game.run.clock;
+    // Night makes the isle's own lights carry: gems keep a halo and the beacon burns harder.
+    const nightGlow = game.day !== undefined ? game.day.glow() : 0;
 
     for (let y = y0; y <= y1; y += 1) {
       for (let x = x0; x <= x1; x += 1) {
@@ -391,7 +400,7 @@ export function createRenderer(canvas) {
         if (id === TURF && world.get(x, y - 1) === AIR) drawTufts(x * TILE + TILE / 2, y * TILE + 3, 1, clock, x);
         if (id === TURF && world.get(x, y + 1) === AIR) drawTufts(x * TILE + TILE / 2, y * TILE + TILE - 2, -1, clock, x);
 
-        if (id === GEM) drawGem(ctx, x * TILE + TILE / 2, y * TILE + TILE / 2, clock, game.gravity);
+        if (id === GEM) drawGem(ctx, x * TILE + TILE / 2, y * TILE + TILE / 2, clock, game.gravity, nightGlow);
         if (id === CRYSTAL && tileHash(x, y, 9) > 0.72) {
           const a = 0.35 + 0.35 * Math.sin(clock * 2.3 + x * 1.7 + y);
           ctx.globalAlpha = a;
@@ -410,8 +419,9 @@ export function createRenderer(canvas) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const beam = ctx.createLinearGradient(0, by, 0, by - 300);
-    beam.addColorStop(0, `rgba(255, 190, 90, ${0.2 + pulse * 0.12})`);
-    beam.addColorStop(0.6, `rgba(120, 240, 220, ${0.08 + pulse * 0.06})`);
+    const beamLift = 1 + nightGlow * 1.5;
+    beam.addColorStop(0, `rgba(255, 190, 90, ${(0.2 + pulse * 0.12) * beamLift})`);
+    beam.addColorStop(0.6, `rgba(120, 240, 220, ${(0.08 + pulse * 0.06) * beamLift})`);
     beam.addColorStop(1, 'rgba(120, 240, 220, 0)');
     ctx.fillStyle = beam;
     ctx.beginPath();
@@ -421,10 +431,10 @@ export function createRenderer(canvas) {
     ctx.lineTo(bx - 34, by - 300);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = `rgba(255, 220, 150, ${0.15 + pulse * 0.1})`;
+    ctx.strokeStyle = `rgba(255, 220, 150, ${(0.15 + pulse * 0.1) * beamLift})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(bx, by, 18 + pulse * 5, 0, 6.28);
+    ctx.arc(bx, by, (18 + pulse * 5) * (1 + nightGlow * 0.25), 0, 6.28);
     ctx.stroke();
     if (game.run.gems >= GEM_TOTAL) {
       for (let i = 0; i < 3; i += 1) {
@@ -442,6 +452,8 @@ export function createRenderer(canvas) {
     drawMining(game);
     drawParticles(game);
     game.fx.draw(ctx, game);
+    // The day cycle's fireflies live in the world, so they go inside the camera transform.
+    if (game.day !== undefined) game.day.fireflies(ctx, game);
     drawPlayer(game);
     ctx.restore();
   }
@@ -458,16 +470,29 @@ export function createRenderer(canvas) {
     ctx.stroke();
   }
 
-  function drawGem(g, cx, cy, clock, gravity) {
+  function drawGem(g, cx, cy, clock, gravity, night = 0) {
     const pulse = 0.5 + 0.5 * Math.sin(clock * 2.4);
+    const lift = 1 + night * 0.9;
     g.save();
-    const glow = g.createRadialGradient(cx, cy, 1, cx, cy, 18 + pulse * 5);
-    glow.addColorStop(0, 'rgba(255, 233, 150, 0.55)');
+    const glow = g.createRadialGradient(cx, cy, 1, cx, cy, (18 + pulse * 5) * lift);
+    glow.addColorStop(0, `rgba(255, 233, 150, ${0.55 + night * 0.25})`);
+    glow.addColorStop(0.55, `rgba(255, 216, 120, ${0.12 + night * 0.16})`);
     glow.addColorStop(1, 'rgba(255, 210, 100, 0)');
+    g.globalAlpha = 1;
     g.fillStyle = glow;
     g.beginPath();
-    g.arc(cx, cy, 24, 0, 6.28);
+    g.arc(cx, cy, 24 * lift, 0, 6.28);
     g.fill();
+    if (night > 0.35) {
+      // At night a star-gem keeps a slow halo beyond its own light.
+      g.globalAlpha = night * 0.4;
+      g.strokeStyle = '#ffe9a8';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.arc(cx, cy, (12 + ((clock * 14) % 16)) * lift, 0, 6.28);
+      g.stroke();
+      g.globalAlpha = 1;
+    }
 
     g.translate(cx, cy);
     g.rotate(clock * 0.5 + (gravity < 0 ? Math.PI : 0));
@@ -655,6 +680,8 @@ export function createRenderer(canvas) {
     };
 
     panel(24, 20, 186, 52);
+    // The rotating objectives sit under the hearts, quiet enough not to fight the isle.
+    if (game.quests !== undefined) game.quests.drawPanel(ctx, game);
     for (let i = 0; i < MAX_HEARTS; i += 1) {
       const x = 52 + i * 42;
       const y = 46;
@@ -1086,12 +1113,21 @@ export function createRenderer(canvas) {
       ambient = createAmbient(game.seed, game.world);
     }
     ambient.update(game);
+    if (game.day !== undefined) game.day.update(game);
+    if (game.weather !== undefined) game.weather.update(game);
+    if (game.quests !== undefined) game.quests.update(game);
+    // The night arrangement follows the hour; the flip still chooses between the other two.
+    if (game.run.mode === MODE.PLAY) game.music.setNight(game.day.isNight());
     sky(game);
+    if (game.day !== undefined) game.day.back(ctx, game);
     ambient.back(ctx, game);
     drawMotes(game, false);
     drawWorld(game);
     ambient.front(ctx, game);
+    // Rain, star-snow and gust streaks sit in front of the islands and behind the HUD.
+    if (game.weather !== undefined) game.weather.draw(ctx, game);
     drawMotes(game, true);
+    if (game.day !== undefined) game.day.overlay(ctx, game);
     warningOverlay(game);
     flipFlash(game);
     if (game.hurtFlash > 0) {
@@ -1104,6 +1140,8 @@ export function createRenderer(canvas) {
     } else {
       endScreen(game);
     }
+    // Toasts float over every screen; a record set at the end screen should still be readable.
+    if (game.quests !== undefined) game.quests.drawToasts(ctx, game);
     ctx.restore();
   }
 
